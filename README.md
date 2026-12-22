@@ -1,6 +1,6 @@
 # MyTask
 
-MyTask is a task/board planner inspired by the included UTask application. It provides account registration and login, personal boards, lists and cards, task completion/priorities, and a real-time team chat.
+MyTask is a task/board planner, it provides account registration and login, personal boards, lists and cards, task completion/priorities, and a real-time team chat.
 
 ## Technologies
 
