@@ -87,15 +87,59 @@ function Chat() {
   )
 }
 
+function EditorModal({
+  editor,
+  onClose,
+  onSave,
+  onDelete
+}: {
+  editor: { kind: 'board' | 'list' | 'card'; item?: Board | TaskList | Card; listId?: string }
+  onClose: () => void
+  onSave: (values: { name: string; description: string; dueDate?: string; priority?: number }) => Promise<void>
+  onDelete?: () => Promise<void>
+}) {
+  const item = editor.item
+  const [name, setName] = useState(item ? ('name' in item ? item.name : item.title) : '')
+  const [description, setDescription] = useState(item?.description || '')
+  const [dueDate, setDueDate] = useState(editor.kind === 'card' && item && 'dueDate' in item && item.dueDate ? item.dueDate.slice(0, 16) : '')
+  const [priority, setPriority] = useState(editor.kind === 'card' && item && 'priority' in item ? item.priority : 1)
+
+  async function save() {
+    if (!name.trim()) return
+    await onSave({ name: name.trim(), description, dueDate: dueDate || undefined, priority })
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="editor-modal" role="dialog" aria-modal="true" onMouseDown={e => e.stopPropagation()}>
+        <header><h2>{item ? 'Edit' : 'Add'} {editor.kind}</h2><button onClick={onClose}>×</button></header>
+        <label>{editor.kind === 'card' ? 'Title' : 'Name'}<input value={name} onChange={e => setName(e.target.value)} /></label>
+        <label>Description<textarea rows={5} value={description} onChange={e => setDescription(e.target.value)} /></label>
+        {editor.kind === 'card' && <>
+          <label>Due date<input type="datetime-local" value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
+          <label>Priority<select value={priority} onChange={e => setPriority(Number(e.target.value))}><option value={1}>1 - High</option><option value={2}>2 - Medium</option><option value={3}>3 - Low</option></select></label>
+        </>}
+        <footer>
+          {onDelete && <button className="danger" onClick={() => void onDelete()}>Delete</button>}
+          <span />
+          <button onClick={onClose}>Cancel</button>
+          <button className="primary" onClick={() => void save()} disabled={!name.trim()}>{item ? 'Save' : 'Add'}</button>
+        </footer>
+      </section>
+    </div>
+  )
+}
+
 function Workspace({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [boards, setBoards] = useState<Board[]>([])
   const [selected, setSelected] = useState<Board>()
   const [lists, setLists] = useState<TaskList[]>([])
   const [cards, setCards] = useState<Record<string, Card[]>>({})
-  const [boardName, setBoardName] = useState('')
   const [draggedCard, setDraggedCard] = useState<Card>()
   const [dragOverListId, setDragOverListId] = useState<string>()
   const [draggedListId, setDraggedListId] = useState<string>()
+  const [editor, setEditor] = useState<{ kind: 'board' | 'list' | 'card'; item?: Board | TaskList | Card; listId?: string }>()
+  const [sortBy, setSortBy] = useState<'date' | 'priority'>('date')
 
   async function loadBoards() {
     const data = await api<Board[]>('/api/boards')
@@ -115,28 +159,54 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
   useEffect(() => { void loadBoards() }, [])
   useEffect(() => { if (selected) void loadBoard(selected) }, [selected?.id])
 
-  async function createBoard() {
-    if (!boardName.trim()) return
-    const board = await api<Board>('/api/boards', { method: 'POST', body: JSON.stringify({ name: boardName, description: '' }) })
-    setBoards(v => [board, ...v])
-    setSelected(board)
-    setBoardName('')
+  async function saveEditor(values: { name: string; description: string; dueDate?: string; priority?: number }) {
+    if (!editor) return
+    if (editor.kind === 'board') {
+      const item = editor.item as Board | undefined
+      const board = item
+        ? await api<Board>(`/api/boards/${item.id}`, { method: 'PUT', body: JSON.stringify({ name: values.name, description: values.description }) })
+        : await api<Board>('/api/boards', { method: 'POST', body: JSON.stringify({ name: values.name, description: values.description }) })
+      setBoards(v => item ? v.map(b => b.id === board.id ? board : b) : [board, ...v])
+      setSelected(board)
+    } else if (editor.kind === 'list') {
+      const item = editor.item as TaskList | undefined
+      const list = item
+        ? await api<TaskList>(`/api/lists/${item.id}`, { method: 'PUT', body: JSON.stringify({ name: values.name, description: values.description, order: item.order }) })
+        : await api<TaskList>('/api/lists', { method: 'POST', body: JSON.stringify({ name: values.name, description: values.description, boardId: selected?.id, order: lists.length }) })
+      setLists(v => item ? v.map(l => l.id === list.id ? list : l) : [...v, list])
+      if (!item) setCards(v => ({ ...v, [list.id]: [] }))
+    } else {
+      const item = editor.item as Card | undefined
+      const listId = item?.listId || editor.listId || ''
+      const body = { title: values.name, description: values.description, listId, dueDate: values.dueDate ? new Date(values.dueDate).toISOString() : new Date().toISOString(), priority: values.priority || 1, isCompleted: item?.isCompleted || false }
+      const card = item
+        ? await api<Card>(`/api/cards/${item.id}`, { method: 'PUT', body: JSON.stringify(body) })
+        : await api<Card>('/api/cards', { method: 'POST', body: JSON.stringify(body) })
+      setCards(v => ({ ...v, [listId]: item ? (v[listId] || []).map(c => c.id === card.id ? card : c) : [...(v[listId] || []), card] }))
+    }
+    setEditor(undefined)
   }
 
-  async function createList() {
-    if (!selected) return
-    const name = window.prompt('List name')
-    if (!name) return
-    const list = await api<TaskList>('/api/lists', { method: 'POST', body: JSON.stringify({ name, boardId: selected.id, order: lists.length }) })
-    setLists(v => [...v, list])
-    setCards(v => ({ ...v, [list.id]: [] }))
-  }
-
-  async function createCard(listId: string) {
-    const title = window.prompt('Card title')
-    if (!title) return
-    const card = await api<Card>('/api/cards', { method: 'POST', body: JSON.stringify({ title, description: '', listId, dueDate: new Date().toISOString(), priority: 1, isCompleted: false }) })
-    setCards(v => ({ ...v, [listId]: [...(v[listId] || []), card] }))
+  async function deleteEditorItem() {
+    if (!editor?.item) return
+    if (!window.confirm(`Delete this ${editor.kind}?`)) return
+    if (editor.kind === 'board') {
+      const board = editor.item as Board
+      await api(`/api/boards/${board.id}`, { method: 'DELETE' })
+      const remaining = boards.filter(b => b.id !== board.id)
+      setBoards(remaining)
+      setSelected(remaining[0])
+    } else if (editor.kind === 'list') {
+      const list = editor.item as TaskList
+      await api(`/api/lists/${list.id}`, { method: 'DELETE' })
+      setLists(v => v.filter(l => l.id !== list.id))
+      setCards(v => { const copy = { ...v }; delete copy[list.id]; return copy })
+    } else {
+      const card = editor.item as Card
+      await api(`/api/cards/${card.id}`, { method: 'DELETE' })
+      setCards(v => ({ ...v, [card.listId]: (v[card.listId] || []).filter(c => c.id !== card.id) }))
+    }
+    setEditor(undefined)
   }
 
   async function toggleCard(card: Card) {
@@ -173,7 +243,7 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
           reordered.splice(toIndex, 0, moved)
           setLists(reordered)
           await Promise.all(reordered.map((list, order) =>
-            api(`/api/lists/${list.id}`, { method: 'PUT', body: JSON.stringify({ name: list.name, order }) })
+            api(`/api/lists/${list.id}`, { method: 'PUT', body: JSON.stringify({ name: list.name, description: list.description || '', order }) })
           ))
         }
       }
@@ -205,12 +275,10 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
     }
   }
 
-  async function deleteBoard() {
-    if (!selected || !window.confirm(`Delete ${selected.name}?`)) return
-    await api(`/api/boards/${selected.id}`, { method: 'DELETE' })
-    const remaining = boards.filter(b => b.id !== selected.id)
-    setBoards(remaining)
-    setSelected(remaining[0])
+  function sortedCards(listId: string) {
+    return [...(cards[listId] || [])].sort((a, b) => sortBy === 'date'
+      ? new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
+      : (a.priority || 999) - (b.priority || 999))
   }
 
   return (
@@ -219,11 +287,15 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
       <aside>
         <h2>Boards</h2>
         {boards.map(board => <button key={board.id} className={selected?.id === board.id ? 'active' : ''} onClick={() => setSelected(board)}>{board.name}</button>)}
-        <div className="new-board"><input placeholder="New board" value={boardName} onChange={e => setBoardName(e.target.value)} /><button onClick={createBoard}>+</button></div>
+        <button className="add-board" onClick={() => setEditor({ kind: 'board' })}>+ New board</button>
       </aside>
       <main>
         {selected ? <>
-          <header className="board-header"><div><h1>{selected.name}</h1><p>{selected.description || 'Organize tasks by workflow'}</p></div><div><button onClick={createList}>Add list</button><button className="danger" onClick={deleteBoard}>Delete board</button></div></header>
+          <header className="board-header"><div><h1>{selected.name}</h1><p>{selected.description || 'Organize tasks by workflow'}</p></div><div>
+            <select value={sortBy} onChange={e => setSortBy(e.target.value as 'date' | 'priority')} aria-label="Sort cards"><option value="date">Sort by due date</option><option value="priority">Sort by priority</option></select>
+            <button onClick={() => setEditor({ kind: 'board', item: selected })}>Edit board</button>
+            <button onClick={() => setEditor({ kind: 'list' })}>Add list</button>
+          </div></header>
           <div className="board">
             {lists.map(list => <section
               className={`list ${dragOverListId === list.id ? 'drag-over' : ''}`}
@@ -245,23 +317,26 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
                   onDragStart={event => startListDrag(event, list.id)}
                   onDragEnd={() => setDraggedListId(undefined)}
                 >⠿</span>
-                <h3>{list.name}</h3>
-                <button onClick={() => createCard(list.id)}>+</button>
+                <h3 onClick={() => setEditor({ kind: 'list', item: list })}>{list.name}</h3>
+                <button onClick={() => setEditor({ kind: 'card', listId: list.id })}>+</button>
               </header>
-              {(cards[list.id] || []).map(card => <article
+              {list.description && <p className="list-description">{list.description}</p>}
+              {sortedCards(list.id).map(card => <article
                 draggable
                 onDragStart={event => startCardDrag(event, card)}
                 onDragEnd={() => setDraggedCard(undefined)}
                 className={card.isCompleted ? 'completed' : ''}
                 key={card.id}
+                onClick={() => setEditor({ kind: 'card', item: card })}
               >
-                <button className="check" onClick={() => toggleCard(card)}>{card.isCompleted ? '✓' : ''}</button>
-                <div><strong>{card.title}</strong>{card.description && <p>{card.description}</p>}<small>Priority {card.priority}</small></div>
+                <button className="check" onClick={e => { e.stopPropagation(); void toggleCard(card) }}>{card.isCompleted ? '✓' : ''}</button>
+                <div><strong>{card.title}</strong>{card.description && <p>{card.description}</p>}<small>Priority {card.priority} · {card.dueDate ? new Date(card.dueDate).toLocaleString() : 'No due date'}</small></div>
               </article>)}
             </section>)}
           </div>
         </> : <div className="empty">Create a board to begin.</div>}
       </main>
+      {editor && <EditorModal editor={editor} onClose={() => setEditor(undefined)} onSave={saveEditor} onDelete={editor.item ? deleteEditorItem : undefined} />}
       <Chat />
     </div>
   )

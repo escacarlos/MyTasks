@@ -182,7 +182,7 @@ listsApi.MapPost("/", async (ClaimsPrincipal principal, ListRequest request) =>
     if (string.IsNullOrWhiteSpace(request.Name)) return ApiError(400, "List name is required", "name");
     if (!await boards.Find(x => x.Id == request.BoardId && x.UserId == uid).AnyAsync())
         return ApiError(404, "boardId is not found", "boardId");
-    var list = new TaskList { UserId = uid, BoardId = request.BoardId, Name = request.Name.Trim(), Order = request.Order };
+    var list = new TaskList { UserId = uid, BoardId = request.BoardId, Name = request.Name.Trim(), Description = request.Description ?? "", Order = request.Order };
     await lists.InsertOneAsync(list);
     return Results.Created($"/api/lists/{list.Id}", new { success = true, data = list });
 });
@@ -193,6 +193,7 @@ listsApi.MapPut("/{listId}", async (ClaimsPrincipal principal, string listId, Li
     if (list is null) return ApiError(404, "List not found or unauthorized", "listId");
     if (string.IsNullOrWhiteSpace(request.Name)) return ApiError(400, "List name is required", "name");
     list.Name = request.Name.Trim();
+    list.Description = request.Description ?? "";
     list.Order = request.Order;
     list.UpdatedAt = DateTime.UtcNow;
     await lists.ReplaceOneAsync(x => x.Id == listId, list);

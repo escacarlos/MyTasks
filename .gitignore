@@ -40,3 +40,4 @@ Thumbs.db
 # Visual Studio Code and NuGet
 .cr/
 *.nupkg
+task-app/

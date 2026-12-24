@@ -38,6 +38,7 @@ public sealed class TaskList : OwnedEntity
     [BsonRepresentation(BsonType.ObjectId)]
     public string BoardId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
     public int Order { get; set; }
 }
 
@@ -57,6 +58,6 @@ public sealed class TaskCard : OwnedEntity
 
 public sealed record AuthRequest(string Username, string Password);
 public sealed record BoardRequest(string Name, string? Description);
-public sealed record ListRequest(string Name, string BoardId, int Order);
-public sealed record ListUpdateRequest(string Name, int Order);
+public sealed record ListRequest(string Name, string? Description, string BoardId, int Order);
+public sealed record ListUpdateRequest(string Name, string? Description, int Order);
 public sealed record CardRequest(string Title, string? Description, string ListId, DateTime DueDate, int Priority, bool IsCompleted);
